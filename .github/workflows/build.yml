@@ -1,0 +1,150 @@
+name: Fisek Kilic Derle
+on: [push, workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.8'
+      - name: Dosyalari olustur
+        run: |
+          mkdir -p mod
+          cat > mod/settings.gradle <<'EOF'
+          pluginManagement {
+              repositories {
+                  maven { url = 'https://maven.fabricmc.net/' }
+                  gradlePluginPortal()
+              }
+          }
+          rootProject.name = 'fisekkilic'
+          EOF
+          mkdir -p mod
+          cat > mod/build.gradle <<'EOF'
+          plugins { id 'fabric-loom' version '1.6-SNAPSHOT' }
+          version = '1.0.0'
+          dependencies {
+              minecraft 'com.mojang:minecraft:1.20.1'
+              mappings 'net.fabricmc:yarn:1.20.1+build.10:v2'
+              modImplementation 'net.fabricmc:fabric-loader:0.15.11'
+              modImplementation 'net.fabricmc.fabric-api:fabric-api:0.92.2+1.20.1'
+          }
+          tasks.withType(JavaCompile).configureEach { options.release = 17 }
+          EOF
+          mkdir -p mod/src/main/resources
+          cat > mod/src/main/resources/fabric.mod.json <<'EOF'
+          {
+            "schemaVersion": 1,
+            "id": "fisekkilic",
+            "version": "1.0.0",
+            "name": "Fisek Kilic",
+            "environment": "client",
+            "entrypoints": { "client": ["fisek.FisekKilic"] },
+            "depends": { "minecraft": "1.20.1", "fabricloader": ">=0.15.0", "fabric-api": "*" }
+          }
+          EOF
+          mkdir -p mod/src/main/java/fisek
+          cat > mod/src/main/java/fisek/FisekKilic.java <<'EOF'
+          package fisek;
+
+          import net.fabricmc.api.ClientModInitializer;
+          import net.fabricmc.fabric.api.client.command.v2.ClientCommandManager;
+          import net.fabricmc.fabric.api.client.command.v2.ClientCommandRegistrationCallback;
+          import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+          import net.minecraft.client.MinecraftClient;
+          import net.minecraft.entity.LivingEntity;
+          import net.minecraft.item.Items;
+          import net.minecraft.item.SwordItem;
+          import net.minecraft.text.Text;
+          import net.minecraft.util.Hand;
+          import net.minecraft.util.hit.EntityHitResult;
+
+          public class FisekKilic implements ClientModInitializer {
+              // Vurus gucu: 0.9 = tam hasar (yaklasik 0.6 sn bekler). Kucultursen hizli ama zayif vurur.
+              private static final float MIN_GUC = 0.9f;
+
+              private boolean acik = true;
+              private LivingEntity hedef;
+              private int eskiSlot = -1;
+              private int sayac;
+              private boolean vurdu;
+
+              @Override
+              public void onInitializeClient() {
+                  ClientCommandRegistrationCallback.EVENT.register((d, r) -> {
+                      d.register(ClientCommandManager.literal("ping").executes(c -> {
+                          acik = true;
+                          c.getSource().sendFeedback(Text.literal("Fisek Kilic: ACIK"));
+                          return 1;
+                      }));
+                      d.register(ClientCommandManager.literal("ms").executes(c -> {
+                          acik = false;
+                          c.getSource().sendFeedback(Text.literal("Fisek Kilic: KAPALI"));
+                          return 1;
+                      }));
+                  });
+                  ClientTickEvents.START_CLIENT_TICK.register(this::tick);
+              }
+
+              private void tick(MinecraftClient mc) {
+                  if (mc.player == null || mc.interactionManager == null) {
+                      eskiSlot = -1;
+                      return;
+                  }
+                  if (eskiSlot != -1) {
+                      devam(mc);
+                      return;
+                  }
+                  if (!acik || mc.currentScreen != null) return;
+                  if (!mc.player.getMainHandStack().isOf(Items.FIREWORK_ROCKET)) return;
+                  if (!(mc.crosshairTarget instanceof EntityHitResult hit)) return;
+                  if (!(hit.getEntity() instanceof LivingEntity target)) return;
+
+                  int kilic = -1;
+                  for (int i = 0; i < 9; i++) {
+                      if (mc.player.getInventory().getStack(i).getItem() instanceof SwordItem) {
+                          kilic = i;
+                          break;
+                      }
+                  }
+                  if (kilic == -1 || !mc.options.attackKey.wasPressed()) return;
+                  while (mc.options.attackKey.wasPressed()) { }
+
+                  eskiSlot = mc.player.getInventory().selectedSlot;
+                  mc.player.getInventory().selectedSlot = kilic;
+                  hedef = target;
+                  sayac = 0;
+                  vurdu = false;
+              }
+
+              private void devam(MinecraftClient mc) {
+                  sayac++;
+                  while (mc.options.attackKey.wasPressed()) { }
+
+                  // Vurustan sonraki tick'te fisege geri don
+                  if (vurdu || sayac > 20 || !hedef.isAlive()) {
+                      mc.player.getInventory().selectedSlot = eskiSlot;
+                      eskiSlot = -1;
+                      hedef = null;
+                      return;
+                  }
+                  boolean yakin = hedef.getBoundingBox().squaredMagnitude(mc.player.getEyePos()) <= 9.0;
+                  if (sayac >= 2 && yakin && mc.player.getAttackCooldownProgress(0.5f) >= MIN_GUC) {
+                      mc.interactionManager.attackEntity(mc.player, hedef);
+                      mc.player.swingHand(Hand.MAIN_HAND);
+                      vurdu = true;
+                  }
+              }
+          }
+          EOF
+      - name: Derle
+        working-directory: mod
+        run: gradle build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: fisek-kilic-mod
+          path: mod/build/libs/*.jar
